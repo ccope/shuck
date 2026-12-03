@@ -18,6 +18,7 @@ pub use workspace::{Workspace, Workspaces};
 
 mod analysis;
 mod call_hierarchy;
+mod command_docs;
 mod edit;
 mod editor;
 mod editor_features;

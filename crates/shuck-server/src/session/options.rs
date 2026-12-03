@@ -74,6 +74,8 @@ pub struct ServerOptions {
     pub completion: CompletionFeatureOptions,
     /// Rename configuration.
     pub rename: RenameFeatureOptions,
+    /// Hover configuration.
+    pub hover: HoverFeatureOptions,
     /// Cross-file call hierarchy configuration.
     pub call_hierarchy: CallHierarchyFeatureOptions,
     /// Workspace-wide diagnostic pull configuration.
@@ -81,6 +83,7 @@ pub struct ServerOptions {
     workspace_symbols_overrides: WorkspaceSymbolFeatureOptionsOverrides,
     completion_overrides: CompletionFeatureOptionsOverrides,
     rename_overrides: RenameFeatureOptionsOverrides,
+    hover_overrides: HoverFeatureOptionsOverrides,
     call_hierarchy_overrides: CallHierarchyFeatureOptionsOverrides,
     workspace_diagnostics_overrides: WorkspaceDiagnosticsFeatureOptionsOverrides,
 }
@@ -117,6 +120,16 @@ impl ServerOptions {
             self.rename_overrides.apply_to(base)
         } else if self.rename != RenameFeatureOptions::default() {
             self.rename
+        } else {
+            base
+        }
+    }
+
+    pub(crate) fn hover_layered_over(&self, base: HoverFeatureOptions) -> HoverFeatureOptions {
+        if self.hover_overrides.has_overrides() {
+            self.hover_overrides.apply_to(base)
+        } else if self.hover != HoverFeatureOptions::default() {
+            self.hover
         } else {
             base
         }
@@ -164,6 +177,8 @@ impl<'de> Deserialize<'de> for ServerOptions {
             #[serde(default)]
             rename: RenameFeatureOptionsOverrides,
             #[serde(default)]
+            hover: HoverFeatureOptionsOverrides,
+            #[serde(default)]
             call_hierarchy: CallHierarchyFeatureOptionsOverrides,
             #[serde(default)]
             workspace_diagnostics: WorkspaceDiagnosticsFeatureOptionsOverrides,
@@ -176,6 +191,7 @@ impl<'de> Deserialize<'de> for ServerOptions {
                 .apply_to(WorkspaceSymbolFeatureOptions::default()),
             completion: raw.completion.apply_to(CompletionFeatureOptions::default()),
             rename: raw.rename.apply_to(RenameFeatureOptions::default()),
+            hover: raw.hover.apply_to(HoverFeatureOptions::default()),
             call_hierarchy: raw
                 .call_hierarchy
                 .apply_to(CallHierarchyFeatureOptions::default()),
@@ -185,6 +201,7 @@ impl<'de> Deserialize<'de> for ServerOptions {
             workspace_symbols_overrides: raw.workspace_symbols,
             completion_overrides: raw.completion,
             rename_overrides: raw.rename,
+            hover_overrides: raw.hover,
             call_hierarchy_overrides: raw.call_hierarchy,
             workspace_diagnostics_overrides: raw.workspace_diagnostics,
         })
@@ -308,6 +325,36 @@ impl Default for RenameFeatureOptions {
 
 fn default_cross_file_rename_enabled() -> bool {
     true
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct HoverFeatureOptionsOverrides {
+    #[serde(default)]
+    command_docs: Option<bool>,
+}
+
+impl HoverFeatureOptionsOverrides {
+    fn has_overrides(self) -> bool {
+        self.command_docs.is_some()
+    }
+
+    fn apply_to(self, base: HoverFeatureOptions) -> HoverFeatureOptions {
+        HoverFeatureOptions {
+            command_docs: self.command_docs.unwrap_or(base.command_docs),
+        }
+    }
+}
+
+/// Configuration for hover requests.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HoverFeatureOptions {
+    /// Show `help` text for shell builtins and the `man` page for other
+    /// commands that are not shell functions. Off by default because it runs
+    /// `bash` and `man` on the machine running the server.
+    #[serde(default)]
+    pub command_docs: bool,
 }
 
 impl Default for WorkspaceSymbolFeatureOptions {

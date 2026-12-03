@@ -98,7 +98,9 @@ fn hover(
     let Some(target) =
         index.resolve_call_site_exact(&path, call.name_span, &workspace.cancellation)
     else {
-        return Ok(None);
+        // No exact answer, so no function hover is guessed; a command with
+        // no function binding can still show its documentation.
+        return Ok(resolve::command_docs_hover(&snapshot, &analysis, offset));
     };
     if target.path == path {
         return resolve::hover(snapshot, client, params);
