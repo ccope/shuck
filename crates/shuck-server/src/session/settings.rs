@@ -13,7 +13,8 @@ use shuck_formatter::ShellFormatOptions;
 use shuck_linter::{LinterSettings, RuleSet};
 
 use crate::session::{
-    ClientOptions, CompletionFeatureOptions, RenameFeatureOptions, WorkspaceSymbolFeatureOptions,
+    ClientOptions, CompletionFeatureOptions, HoverFeatureOptions, RenameFeatureOptions,
+    WorkspaceSymbolFeatureOptions,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -23,6 +24,7 @@ pub(crate) struct ClientSettings {
     show_syntax_errors: bool,
     completion: CompletionFeatureOptions,
     rename: RenameFeatureOptions,
+    hover: HoverFeatureOptions,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +85,10 @@ impl ClientSettings {
         self.rename
     }
 
+    pub(crate) fn hover(&self) -> HoverFeatureOptions {
+        self.hover
+    }
+
     pub(crate) fn from_options(options: &ClientOptions) -> Self {
         Self::from_layered_options(&[options])
     }
@@ -93,6 +99,7 @@ impl ClientSettings {
         let mut show_syntax_errors = None;
         let mut completion = CompletionFeatureOptions::default();
         let mut rename = RenameFeatureOptions::default();
+        let mut hover = HoverFeatureOptions::default();
 
         for options in option_layers {
             if options.fix_all.is_some() {
@@ -106,6 +113,7 @@ impl ClientSettings {
             }
             completion = options.server.completion_layered_over(completion);
             rename = options.server.rename_layered_over(rename);
+            hover = options.server.hover_layered_over(hover);
         }
 
         Self {
@@ -114,6 +122,7 @@ impl ClientSettings {
             show_syntax_errors: show_syntax_errors.unwrap_or(false),
             completion,
             rename,
+            hover,
         }
     }
 }
@@ -353,6 +362,41 @@ mod tests {
             !ClientSettings::from_options(&options)
                 .rename()
                 .allow_cross_file
+        );
+    }
+
+    #[test]
+    fn command_docs_hover_is_opt_in_and_workspace_settings_layer_over_global() {
+        assert!(
+            !ClientSettings::from_options(&ClientOptions::default())
+                .hover()
+                .command_docs
+        );
+
+        let enabled: ClientOptions = serde_json::from_value(serde_json::json!({
+            "server": { "hover": { "commandDocs": true } }
+        }))
+        .expect("command docs opt-in should deserialize");
+        assert!(ClientSettings::from_options(&enabled).hover().command_docs);
+
+        let unrelated: ClientOptions = serde_json::from_value(serde_json::json!({
+            "showSyntaxErrors": true
+        }))
+        .expect("workspace options should deserialize");
+        assert!(
+            ClientSettings::from_layered_options(&[&enabled, &unrelated])
+                .hover()
+                .command_docs
+        );
+
+        let disabled: ClientOptions = serde_json::from_value(serde_json::json!({
+            "server": { "hover": { "commandDocs": false } }
+        }))
+        .expect("command docs opt-out should deserialize");
+        assert!(
+            !ClientSettings::from_layered_options(&[&enabled, &disabled])
+                .hover()
+                .command_docs
         );
     }
 

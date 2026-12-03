@@ -2,8 +2,12 @@ use lsp_types as types;
 use shuck_linter::{
     ShellCheckCodeMap, SuppressionAction, SuppressionSource, rule_metadata_by_code,
 };
-use shuck_semantic::{BindingAttributes, EditorHover, EditorSymbolKind, ScopeKind, SemanticModel};
+use shuck_semantic::{
+    BindingAttributes, EditorHover, EditorSymbolKind, EditorSymbolTarget, ScopeKind, SemanticModel,
+};
 
+use crate::analysis::DocumentAnalysis;
+use crate::command_docs::{self, CommandDocs, DocsSource};
 use crate::edit::RangeExt;
 use crate::session::{Client, DocumentSnapshot};
 
@@ -43,7 +47,7 @@ pub(crate) fn hover(
 
     let semantic = analysis.semantic();
     let Some(semantic_hover) = semantic.editor_query().hover_at_offset(offset) else {
-        return Ok(None);
+        return Ok(command_docs_hover(&snapshot, &analysis, offset));
     };
     Ok(Some(render_semantic_hover(
         &snapshot,
@@ -174,6 +178,79 @@ fn render_semantic_hover(
             snapshot.encoding(),
         )),
     }
+}
+
+/// `help` or `man` text for a command name that is not a shell function, when
+/// the client opted in with `server.hover.commandDocs`.
+pub(crate) fn command_docs_hover(
+    snapshot: &DocumentSnapshot,
+    analysis: &DocumentAnalysis,
+    offset: usize,
+) -> Option<types::Hover> {
+    if !snapshot.client_settings().hover().command_docs {
+        return None;
+    }
+    let semantic = analysis.semantic();
+    let Some(EditorSymbolTarget::FunctionCall(call)) =
+        semantic.editor_query().target_at_offset(offset)
+    else {
+        return None;
+    };
+    if call.binding.is_some() {
+        return None;
+    }
+    let docs = command_docs::lookup(call.name.as_str(), semantic.shell_profile().dialect)?;
+    Some(render_command_docs_hover(
+        snapshot,
+        analysis.source(),
+        analysis.line_index(),
+        call.name.as_str(),
+        call.name_span,
+        &docs,
+    ))
+}
+
+fn render_command_docs_hover(
+    snapshot: &DocumentSnapshot,
+    source: &str,
+    line_index: &shuck_indexer::LineIndex,
+    name: &str,
+    name_span: shuck_ast::Span,
+    docs: &CommandDocs,
+) -> types::Hover {
+    let (label, command) = match docs.source {
+        DocsSource::Help => ("Shell builtin", format!("help {name}")),
+        DocsSource::Man => ("Command", format!("man {name}")),
+    };
+    let fence = code_fence(&docs.text);
+    let markdown = format!(
+        "### {}\n\n{label}, from {}.\n\n{fence}text\n{}\n{fence}",
+        markdown_code(name),
+        markdown_code(&command),
+        docs.text,
+    );
+    types::Hover {
+        contents: types::HoverContents::Markup(types::MarkupContent {
+            kind: types::MarkupKind::Markdown,
+            value: markdown,
+        }),
+        range: Some(crate::edit::to_lsp_range(
+            name_span.to_range(),
+            source,
+            line_index,
+            snapshot.encoding(),
+        )),
+    }
+}
+
+/// A backtick fence longer than any backtick run in `text`.
+fn code_fence(text: &str) -> String {
+    let longest = text
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    "`".repeat(longest.max(2) + 1)
 }
 
 pub(crate) struct SourcedFunctionHover<'a> {
@@ -342,6 +419,14 @@ mod tests {
         source: &str,
         encoding: PositionEncoding,
     ) -> (DocumentSnapshot, Client) {
+        make_snapshot_with_options(source, encoding, GlobalOptions::default())
+    }
+
+    fn make_snapshot_with_options(
+        source: &str,
+        encoding: PositionEncoding,
+        options: GlobalOptions,
+    ) -> (DocumentSnapshot, Client) {
         let (main_loop_sender, _main_loop_receiver) = channel::unbounded();
         let (client_sender, _client_receiver) = channel::unbounded();
         let client = Client::new(main_loop_sender, client_sender);
@@ -349,7 +434,7 @@ mod tests {
         let workspace_uri =
             Url::from_file_path(&workspace_root).expect("workspace path should convert to a URL");
         let workspaces = Workspaces::new(vec![Workspace::default(workspace_uri)]);
-        let global = GlobalOptions::default().into_settings(client.clone());
+        let global = options.into_settings(client.clone());
         let mut session = Session::new(
             &ClientCapabilities::default(),
             encoding,
@@ -510,6 +595,79 @@ mod tests {
         assert!(markdown.contains("`build`"));
         assert!(markdown.contains("Function"));
         assert!(markdown.contains("File-local call sites: 1 site"));
+    }
+
+    fn command_docs_snapshot(source: &str) -> (DocumentSnapshot, Client) {
+        let options = serde_json::from_value(serde_json::json!({
+            "server": { "hover": { "commandDocs": true } }
+        }))
+        .expect("command docs opt-in should deserialize");
+        make_snapshot_with_options(source, PositionEncoding::UTF16, options)
+    }
+
+    #[test]
+    fn command_docs_are_off_by_default() {
+        let source = "#!/bin/bash\necho hi\ncp a b\n";
+        for needle in ["echo", "cp"] {
+            let (snapshot, client) = make_snapshot(source);
+            let hover = hover(
+                snapshot,
+                &client,
+                hover_params(source, needle, PositionEncoding::UTF16),
+            )
+            .expect("hover request should succeed");
+            assert!(hover.is_none(), "{needle}");
+        }
+    }
+
+    #[test]
+    fn command_docs_show_bash_help_for_builtins() {
+        let bash_has_help = std::process::Command::new("bash")
+            .args(["-c", "help echo"])
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if !bash_has_help {
+            return;
+        }
+        let source = "#!/bin/bash\necho hi\n";
+        let (snapshot, client) = command_docs_snapshot(source);
+        let hover = hover(
+            snapshot,
+            &client,
+            hover_params(source, "echo", PositionEncoding::UTF16),
+        )
+        .expect("hover request should succeed")
+        .expect("builtin help should be present");
+
+        let range = hover.range.expect("hover range");
+        assert_eq!((range.start.line, range.start.character), (1, 0));
+        assert_eq!(range.end.character, 4);
+        let markdown = hover_markdown(hover);
+        assert!(markdown.starts_with("### `echo`\n\nShell builtin, from `help echo`."));
+        assert!(markdown.contains("```text\necho: echo"), "{markdown}");
+    }
+
+    #[test]
+    fn functions_keep_their_semantic_hover_with_command_docs_on() {
+        let source = "#!/bin/bash\nls() { :; }\nls\n";
+        let (snapshot, client) = command_docs_snapshot(source);
+        let hover = hover(
+            snapshot,
+            &client,
+            hover_params(source, "ls\n", PositionEncoding::UTF16),
+        )
+        .expect("hover request should succeed")
+        .expect("function hover should be present");
+
+        let markdown = hover_markdown(hover);
+        assert!(markdown.contains("Function"), "{markdown}");
+        assert!(!markdown.contains("man ls"), "{markdown}");
+    }
+
+    #[test]
+    fn command_docs_fences_outlast_backticks_in_the_text() {
+        assert_eq!(code_fence("plain"), "```");
+        assert_eq!(code_fence("a ``` b ` c"), "````");
     }
 
     #[test]

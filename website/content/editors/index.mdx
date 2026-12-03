@@ -17,7 +17,7 @@ files.
 | Diagnostics | `textDocument/diagnostic`, `textDocument/publishDiagnostics`, `workspace/diagnostic` | Pull diagnostics when the client supports them, with push diagnostics as a fallback. Workspace pulls are enabled by default and discover shell files lazily, honor workspace and ignore boundaries, prefer open buffers, reuse stable result IDs, report partial progress, and stop at configurable file, visited-entry, and source-byte limits. Inter-file diagnostic dependencies are not supported. |
 | Code actions | `textDocument/codeAction`, `codeAction/resolve` | Quick fixes, disable-this-line actions, and `source.fixAll.shuck` for the active document. |
 | Completion | `textDocument/completion`, `completionItem/resolve` | Variables, declaration names, runtime names, builtins, shell keywords, and functions visible in the active document or through unconditional proven `source`/`.` edges. Literal paths, valid source hints, configured source paths, recognized current-file anchors, and unsaved open buffers participate; other dynamic or unresolved sources do not. Command-specific option completion is not supported. |
-| Hover | `textDocument/hover` | Semantic symbol information plus help for suppression codes in `# shuck:` and `# shellcheck` directives. Function calls can resolve through the same exact source graph as go-to-definition, including source hints, configured source paths, recognized current-file anchors, and open buffers. Other dynamic or ambiguous sources are not guessed, and Shuck does not fetch command manuals. |
+| Hover | `textDocument/hover` | Semantic symbol information plus help for suppression codes in `# shuck:` and `# shellcheck` directives. Function calls can resolve through the same exact source graph as go-to-definition, including source hints, configured source paths, recognized current-file anchors, and open buffers. Other dynamic or ambiguous sources are not guessed. Command documentation is opt-in (`server.hover.commandDocs`, below). |
 | Go to definition | `textDocument/definition` | File-scope variables and function calls resolve through literal sources, valid `# shuck: source=` hints, configured source paths, and recognized current-file anchors, with open buffers taking precedence. Function-local and transient variable shadows remain document-local, and conditional, other dynamic, or unresolved sources are not guessed for variables. |
 | Document links | `textDocument/documentLink` | Resolvable literal `source`/`.` operands, valid source hints, and recognized current-file anchors link to their target files. Configured source paths and unsaved open buffers participate; other dynamic, missing, and out-of-workspace targets are omitted. |
 | Find references | `textDocument/references` | File-scope variable families and exact function bindings are followed across the statically resolved source graph, including source hints, configured source paths, recognized current-file anchors, cycles, and open buffers. Function-local and transient variable shadows stay local, conditional, other dynamic, or unresolved sources are not guessed for variables, and `includeDeclaration` is honored. |
@@ -52,6 +52,25 @@ options if an editor should only request diagnostics for open documents:
     "server": {
       "workspaceDiagnostics": {
         "enabled": false
+      }
+    }
+  }
+}
+```
+
+Hover can also show documentation for commands. With `commandDocs` enabled, a
+command name that is not a shell function shows bash's `help` text for bash
+builtins in bash and POSIX sh files, and the start of the `man` page for other
+commands. Builtins in zsh and mksh files show nothing, since neither text would
+describe them. This runs `bash` and `man` on the machine running the server, so
+it is off by default:
+
+```json
+{
+  "shuck": {
+    "server": {
+      "hover": {
+        "commandDocs": true
       }
     }
   }

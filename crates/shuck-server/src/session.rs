@@ -18,8 +18,8 @@ use self::index::LiveDocumentVersions;
 pub(crate) use self::index::WorkspaceSettingsSnapshot;
 pub(crate) use self::options::{AllOptions, WorkspaceOptionsMap};
 pub use self::options::{
-    ClientOptions, CompletionFeatureOptions, GlobalOptions, RenameFeatureOptions,
-    WorkspaceDiagnosticsFeatureOptions, WorkspaceSymbolFeatureOptions,
+    ClientOptions, CompletionFeatureOptions, GlobalOptions, HoverFeatureOptions,
+    RenameFeatureOptions, WorkspaceDiagnosticsFeatureOptions, WorkspaceSymbolFeatureOptions,
 };
 pub(crate) use self::request_queue::RequestCancellationToken;
 pub(crate) use self::settings::ClientSettings;
